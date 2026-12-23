@@ -145,12 +145,12 @@ class GitHubReleaseClientTest {
         assertEquals("", RELEASE_API_MIRRORS.last())
         assertTrue(RELEASE_DOWNLOAD_MIRRORS.first() == "https://ghfast.top/")
         assertEquals(
-            "https://ghfast.top/$APP_PROJECT_URL/releases/download/v2.0.73/app.apk",
-            buildMirroredUrl("https://ghfast.top/", "$APP_PROJECT_URL/releases/download/v2.0.73/app.apk"),
+            "https://ghfast.top/$APP_UPDATE_PROJECT_URL/releases/download/v2.0.73/app.apk",
+            buildMirroredUrl("https://ghfast.top/", "$APP_UPDATE_PROJECT_URL/releases/download/v2.0.73/app.apk"),
         )
         assertEquals(
-            "$APP_PROJECT_URL/releases/download/v2.0.73/app.apk",
-            buildMirroredUrl("", "$APP_PROJECT_URL/releases/download/v2.0.73/app.apk"),
+            "$APP_UPDATE_PROJECT_URL/releases/download/v2.0.73/app.apk",
+            buildMirroredUrl("", "$APP_UPDATE_PROJECT_URL/releases/download/v2.0.73/app.apk"),
         )
     }
 
@@ -160,13 +160,13 @@ class GitHubReleaseClientTest {
             put("tag_name", "v$version")
             put("draft", false)
             put("prerelease", false)
-            put("html_url", "$APP_PROJECT_URL/releases/tag/v$version")
+            put("html_url", "$APP_UPDATE_PROJECT_URL/releases/tag/v$version")
             put("body", "更新内容")
             put("assets", JsonArray(listOf(buildJsonObject {
                 put("name", name)
                 put("state", "uploaded")
                 put("size", 1024)
-                put("browser_download_url", "$APP_PROJECT_URL/releases/download/v$version/$name")
+                put("browser_download_url", "$APP_UPDATE_PROJECT_URL/releases/download/v$version/$name")
             })))
         }
         return JsonArray(listOf(release)).toString()

@@ -53,6 +53,7 @@ import com.dd3boh.outertune.constants.LYRIC_FETCH_TIMEOUT
 import com.dd3boh.outertune.constants.MAX_LM_SCANNER_JOBS
 import com.dd3boh.outertune.constants.OOBE_VERSION
 import com.dd3boh.outertune.constants.SNACKBAR_VERY_SHORT
+import com.dd3boh.outertune.ui.component.AppUpdateCard
 import com.dd3boh.outertune.ui.component.ContributorCard
 import com.dd3boh.outertune.ui.component.ContributorInfo
 import com.dd3boh.outertune.ui.component.ContributorType.CUSTOM
@@ -129,6 +130,13 @@ fun AboutScreen(
                 )
             }
         }
+
+        Spacer(Modifier.height(4.dp))
+
+        AppUpdateCard(
+            viewModel = updateViewModel,
+            modifier = Modifier.padding(vertical = 12.dp),
+        )
 
         Row(
             horizontalArrangement = Arrangement.Center,

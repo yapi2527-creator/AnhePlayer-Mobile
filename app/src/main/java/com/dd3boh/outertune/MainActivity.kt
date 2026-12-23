@@ -160,6 +160,7 @@ import com.dd3boh.outertune.ui.component.MainNavigationDrawer
 import com.dd3boh.outertune.ui.component.MainNavigationTopBar
 import com.dd3boh.outertune.ui.component.SaltPushNavigationDrawer
 import com.dd3boh.outertune.ui.component.rememberSaltPushDrawerState
+import com.dd3boh.outertune.ui.component.AppUpdatePrompt
 import com.dd3boh.outertune.ui.component.PlaybackErrorDialog
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
@@ -306,6 +307,7 @@ class MainActivity : ComponentActivity() {
                 service.resumePlaybackOnAppStartup()
             }
         }
+        appUpdateViewModel.checkAutomatically()
         com.dd3boh.outertune.source.kugou.KugouConcept.onForeground()
         webDavSyncManager.onAppForeground()
     }
@@ -1312,7 +1314,7 @@ class MainActivity : ComponentActivity() {
                                     MainNavigationDrawer(
                                         currentRoute = navBackStackEntry?.destination?.route,
                                         drawerState = drawerState,
-                                        hasUnreadUpdate = false,
+                                        hasUnreadUpdate = appUpdateState.hasUnreadUpdate,
                                         onNavigate = { route ->
                                             if (playerBottomSheetState.isExpanded) {
                                                 playerBottomSheetState.collapseSoft()
@@ -1380,6 +1382,22 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
+
+                            AppUpdatePrompt(
+                                state = appUpdateState,
+                                viewModel = appUpdateViewModel,
+                                canShow = isActivityResumed && hasActivityWindowFocus && startupScanComplete &&
+                                    (navBackStackEntry?.destination?.route == startupRoute ||
+                                        navBackStackEntry?.destination?.route == Screens.Songs.route) &&
+                                    playerBottomSheetState.isCollapsed &&
+                                    drawerState.currentValue == DrawerValue.Closed &&
+                                    drawerState.targetValue == DrawerValue.Closed &&
+                                    !showExitConfirmDialog &&
+                                    !menuState.isVisible && snackbarHostState.currentSnackbarData == null,
+                                onViewUpdate = {
+                                    navController.navigate("settings/about") { launchSingleTop = true }
+                                },
+                            )
 
                             if (showExitConfirmDialog) {
                                 AlertDialog(

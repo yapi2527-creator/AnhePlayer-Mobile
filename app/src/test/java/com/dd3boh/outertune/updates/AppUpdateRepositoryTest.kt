@@ -28,7 +28,7 @@ class AppUpdateRepositoryTest {
     private val release = AppRelease(
         version = nextVersion,
         versionCode = BuildConfig.VERSION_CODE.toLong() + 1,
-        releaseUrl = "$APP_PROJECT_URL/releases/tag/v$nextVersion",
+        releaseUrl = "$APP_UPDATE_PROJECT_URL/releases/tag/v$nextVersion",
         notes = "更新内容",
     )
     private val initialPreferences = preferencesOf(

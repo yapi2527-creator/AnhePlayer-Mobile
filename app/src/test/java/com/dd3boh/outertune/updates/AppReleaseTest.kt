@@ -247,7 +247,7 @@ class AppReleaseTest {
         JsonObject(release + ("assets" to JsonArray(sources.flatMap { (it["assets"] as JsonArray).toList() })))
 
     private fun cachedRelease(version: String, code: Long) = AppRelease(
-        version, code, "$APP_PROJECT_URL/releases/tag/v$version", "# AnhePlayer v$version\n\n## 修复\n\n- **播放优化**\n"
+        version, code, "$APP_UPDATE_PROJECT_URL/releases/tag/v$version", "# AnhePlayer v$version\n\n## 修复\n\n- **播放优化**\n"
     )
 
     private fun apiRelease(
@@ -264,13 +264,13 @@ class AppReleaseTest {
             put("tag_name", "v$version")
             put("draft", draft)
             put("prerelease", prerelease)
-            put("html_url", "$APP_PROJECT_URL/releases/tag/v$version")
+            put("html_url", "$APP_UPDATE_PROJECT_URL/releases/tag/v$version")
             put("body", "更新内容")
             put("assets", JsonArray(listOf(buildJsonObject {
                 put("name", name)
                 put("state", "uploaded")
                 put("size", 1024)
-                put("browser_download_url", "$APP_PROJECT_URL/releases/download/v$version/$name")
+                put("browser_download_url", "$APP_UPDATE_PROJECT_URL/releases/download/v$version/$name")
             })))
         }
     }

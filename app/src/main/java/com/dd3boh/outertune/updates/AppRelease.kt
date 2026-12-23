@@ -11,8 +11,9 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 const val APP_PROJECT_URL = "https://github.com/raclen/AnhePlayer-Mobile"
-internal const val APP_RELEASES_API = "https://api.github.com/repos/raclen/AnhePlayer-Mobile/releases?per_page=30"
-internal const val APP_LATEST_RELEASE_MANIFEST_URL = "$APP_PROJECT_URL/releases/latest/download/latest-release.json"
+const val APP_UPDATE_PROJECT_URL = "https://github.com/yapi2527-creator/AnhePlayer-Mobile"
+internal const val APP_RELEASES_API = "https://api.github.com/repos/yapi2527-creator/AnhePlayer-Mobile/releases?per_page=30"
+internal const val APP_LATEST_RELEASE_MANIFEST_URL = "$APP_UPDATE_PROJECT_URL/releases/latest/download/latest-release.json"
 
 data class AppReleaseAsset(
     val name: String,
@@ -70,8 +71,8 @@ data class AppRelease(
             val version = normalizeVersion(item.string("version")) ?: return null
             val versionCode = item.long("versionCode")?.takeIf { it > 0 } ?: return null
             val url = item.string("releaseUrl")
-            val tag = url.removePrefix("$APP_PROJECT_URL/releases/tag/")
-            if (url != "$APP_PROJECT_URL/releases/tag/$tag" || normalizeVersion(tag) != version) return null
+            val tag = url.removePrefix("$APP_UPDATE_PROJECT_URL/releases/tag/")
+            if (url != "$APP_UPDATE_PROJECT_URL/releases/tag/$tag" || normalizeVersion(tag) != version) return null
             // 旧缓存没有 assets：保留提醒，下载前重新获取经过校验的附件信息。
             val assets = parseAssets(item, version, tag, flavor).filter { it.versionCode == versionCode }
             AppRelease(version, versionCode, url, item.string("notes").take(MAX_NOTES_LENGTH), assets)
@@ -116,7 +117,7 @@ internal fun findLatestRelease(response: String, flavor: String): AppRelease? {
         val tag = release.string("tag_name")
         val version = normalizeVersion(tag) ?: return@mapNotNull null
         val releaseUrl = release.string("html_url")
-        if (releaseUrl != "$APP_PROJECT_URL/releases/tag/$tag") return@mapNotNull null
+        if (releaseUrl != "$APP_UPDATE_PROJECT_URL/releases/tag/$tag") return@mapNotNull null
         val assets = parseAssets(release, version, tag, flavor)
         val versionCode = assets.filter { it.abi == "arm64-v8a" }.maxOfOrNull { it.versionCode }
             ?: return@mapNotNull null
@@ -135,7 +136,7 @@ private fun parseAssets(item: JsonObject, version: String, tag: String, flavor: 
         val size = asset.long("size")?.takeIf { it > 0 } ?: return@mapNotNull null
         if (asset.string("state") != "uploaded") return@mapNotNull null
         val url = asset.string("browser_download_url")
-        if (url != "$APP_PROJECT_URL/releases/download/$tag/$name") return@mapNotNull null
+        if (url != "$APP_UPDATE_PROJECT_URL/releases/download/$tag/$name") return@mapNotNull null
         val code = match.groupValues[2].toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
         val digest = asset.string("digest")
         val sha256 = if (digest.isBlank()) null else {

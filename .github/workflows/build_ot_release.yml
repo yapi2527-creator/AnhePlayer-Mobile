@@ -168,7 +168,7 @@ jobs:
               with open("release_notes.md", "r", encoding="utf-8") as f:
                   notes = f.read()
 
-          base_url = "https://github.com/raclen/AnhePlayer-Mobile"
+          base_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}"
           assets = []
           for path in apks:
               name = os.path.basename(path)
