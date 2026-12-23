@@ -9,10 +9,12 @@
 
 package com.dd3boh.outertune
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -62,7 +64,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -75,7 +76,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.contentColorFor
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.material3.surfaceColorAtElevation
@@ -158,6 +158,8 @@ import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.ui.component.rememberBottomSheetState
 import com.dd3boh.outertune.ui.component.MainNavigationDrawer
 import com.dd3boh.outertune.ui.component.MainNavigationTopBar
+import com.dd3boh.outertune.ui.component.SaltPushNavigationDrawer
+import com.dd3boh.outertune.ui.component.rememberSaltPushDrawerState
 import com.dd3boh.outertune.ui.component.PlaybackErrorDialog
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
@@ -179,6 +181,7 @@ import com.dd3boh.outertune.radio.RadioViewModel
 import com.dd3boh.outertune.radio.DomesticRadioCatalog
 import com.dd3boh.outertune.radio.RadioCategory
 import com.dd3boh.outertune.radio.RadioConstants
+import com.dd3boh.outertune.source.subsonic.SubsonicServerStore
 import com.dd3boh.outertune.ui.screens.Screens
 import com.dd3boh.outertune.ui.screens.StatsScreen
 import com.dd3boh.outertune.ui.screens.artist.ArtistAlbumsScreen
@@ -213,9 +216,11 @@ import com.dd3boh.outertune.ui.screens.settings.ExtensionsSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.RadioSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.SettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.StorageSettings
+import com.dd3boh.outertune.ui.screens.settings.SubsonicServersSettingsScreen
+import com.dd3boh.outertune.ui.theme.CustomAppBackground
 import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
 import com.dd3boh.outertune.ui.theme.LocalMainBackdrop
-import com.dd3boh.outertune.ui.theme.OuterTuneTheme
+import com.dd3boh.outertune.ui.theme.AnhePlayerTheme
 import com.dd3boh.outertune.ui.theme.liquidGlassBackdrop
 import com.dd3boh.outertune.ui.theme.rememberLiquidGlassBackdropState
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
@@ -327,6 +332,20 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    // 通知权限只用于媒体播放卡片；车机依赖该卡片识别当前媒体源，因此冷启动时请求一次。
+    // 拒绝不影响播放，旋转或重建 Activity 不重复弹窗（Android 13+ 自身也会限制重复询问）。
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            AppLogManager.i(MAIN_TAG, "通知权限请求结果 granted=$granted")
+        }
+
+    private fun requestNotificationPermissionIfNeeded(isFreshStart: Boolean) {
+        if (!isFreshStart) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("pendingPermissionScan", permissionScanPending)
         outState.putBoolean("permissionRequestInFlight", permissionRequestInFlight)
@@ -355,6 +374,9 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 车机在活动窗口未声明音量流时，会把方向盘音量键路由到蓝牙通道；固定到媒体流后按键才调音乐音量。
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        requestNotificationPermissionIfNeeded(isFreshStart = savedInstanceState == null)
         webDavSyncManager.start()
         lastObservedAudioPermission = checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED
         permissionScanPending = savedInstanceState?.getBoolean("pendingPermissionScan") == true &&
@@ -555,7 +577,7 @@ class MainActivity : ComponentActivity() {
             }
 
             CompositionLocalProvider(LocalDensity provides scaledDensity) {
-            OuterTuneTheme(
+            AnhePlayerTheme(
                 context = this@MainActivity,
                 playerConnection = playerConnection,
                 enableDynamicTheme = enableDynamicTheme,
@@ -572,6 +594,7 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val subsonicServerStore = remember { SubsonicServerStore.get(this@MainActivity) }
                 val showQqZone = rememberPreference(ShowQqZoneKey, StartupPage.QQ.visibleByDefault)
                 val showQishuiZone = StartupPage.QISHUI.isVisible(
                     rememberPreference(ShowQishuiZoneKey, StartupPage.QISHUI.visibleByDefault).value,
@@ -635,9 +658,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surface)
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     val maxW = maxWidth
                     Log.v(MAIN_TAG, "RC-2.2")
@@ -708,7 +729,7 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxSize()
                         ) {
                             Log.v(MAIN_TAG, "RC-3")
-                            val drawerState = rememberDrawerState(DrawerValue.Closed)
+                            val drawerState = rememberSaltPushDrawerState(DrawerValue.Closed)
                             var showExitConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
                             val navHost: @Composable() (() -> Unit) = @Composable {
@@ -983,6 +1004,16 @@ class MainActivity : ComponentActivity() {
                                         AlbumScreen(navController, scrollBehavior)
                                     }
                                     composable(
+                                        route = "artist_search/{source}/{id}?name={name}",
+                                        arguments = listOf(
+                                            navArgument("source") { type = NavType.StringType },
+                                            navArgument("id") { type = NavType.StringType },
+                                            navArgument("name") { type = NavType.StringType; defaultValue = "" },
+                                        ),
+                                    ) {
+                                        com.dd3boh.outertune.ui.screens.search.OnlineArtistScreen(navController, scrollBehavior)
+                                    }
+                                    composable(
                                         route = "artist/{artistId}",
                                         arguments = listOf(
                                             navArgument("artistId") {
@@ -1055,6 +1086,13 @@ class MainActivity : ComponentActivity() {
                                     }
                                     composable("settings/backup") {
                                         BackupSettingsScreen(navController, scrollBehavior)
+                                    }
+                                    composable("settings/subsonic") {
+                                        SubsonicServersSettingsScreen(
+                                            navController = navController,
+                                            scrollBehavior = scrollBehavior,
+                                            serverStore = subsonicServerStore,
+                                        )
                                     }
                                     composable("settings/local") {
                                         LocalFoldersSettings(navController, scrollBehavior)
@@ -1267,12 +1305,13 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            ModalNavigationDrawer(
+                            SaltPushNavigationDrawer(
                                 drawerState = drawerState,
-                                gesturesEnabled = !isRadioDestination,
+                                gesturesEnabled = !isRadioDestination && !playerBottomSheetState.isExpanded && !menuState.isVisible,
                                 drawerContent = {
                                     MainNavigationDrawer(
                                         currentRoute = navBackStackEntry?.destination?.route,
+                                        drawerState = drawerState,
                                         hasUnreadUpdate = false,
                                         onNavigate = { route ->
                                             if (playerBottomSheetState.isExpanded) {
@@ -1282,12 +1321,7 @@ class MainActivity : ComponentActivity() {
                                                 navBackStackEntry?.savedStateHandle?.set("scrollToTop", true)
                                             } else {
                                                 navController.navigate(route) {
-                                                    val root = navController.graph.startDestinationId
-                                                    if (runCatching { navController.getBackStackEntry(root) }.isSuccess) {
-                                                        popUpTo(root) { saveState = true }
-                                                    } else {
-                                                        popUpTo(Screens.Songs.route) { saveState = true }
-                                                    }
+                                                    popUpTo(navController.graph.startDestinationId) { saveState = true }
                                                     launchSingleTop = true
                                                     restoreState = true
                                                 }
@@ -1308,8 +1342,9 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .liquidGlassBackdrop(mainBackdrop, enabled = liquidGlassEnabled)
-                                            .background(MaterialTheme.colorScheme.surface)
                                     ) {
+                                        // 全局背景必须位于 NavHost 之前，列表、搜索和设置页才能透出图片。
+                                        CustomAppBackground(modifier = Modifier.fillMaxSize())
                                         navHost()
                                     }
                                     MainNavigationTopBar(

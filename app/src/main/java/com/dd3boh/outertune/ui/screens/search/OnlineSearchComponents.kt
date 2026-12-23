@@ -1,7 +1,6 @@
 package com.dd3boh.outertune.ui.screens.search
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -22,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,8 +40,7 @@ import com.dd3boh.outertune.constants.ListThumbnailSize
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.MediaMetadata
-import com.dd3boh.outertune.source.lx.LxPlaylistClient
-import com.dd3boh.outertune.source.lx.LxSearchSource
+import com.dd3boh.outertune.source.SearchPlatform
 import com.dd3boh.outertune.ui.component.SwipeToQueueBox
 import com.dd3boh.outertune.ui.component.items.ItemThumbnail
 import com.dd3boh.outertune.ui.component.items.ListItem
@@ -51,24 +52,41 @@ import com.dd3boh.outertune.viewmodels.OnlineSearchType
 
 @Composable
 internal fun SearchPlatformTabBar(
-    sources: List<LxSearchSource>,
-    selectedSource: LxSearchSource,
-    playlistsMode: Boolean,
-    onSelectSource: (LxSearchSource) -> Unit,
+    platforms: List<SearchPlatform>,
+    selectedPlatform: SearchPlatform,
+    searchType: OnlineSearchType,
+    onSelectPlatform: (SearchPlatform) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    val listState = rememberLazyListState()
+    val selectedIndex = platforms.indexOfFirst { it.platformId == selectedPlatform.platformId }
+    LaunchedEffect(selectedIndex, platforms.size) {
+        if (selectedIndex !in platforms.indices) return@LaunchedEffect
+        val layoutInfo = listState.layoutInfo
+        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+        val fullyVisible = itemInfo != null &&
+            itemInfo.offset >= layoutInfo.viewportStartOffset &&
+            itemInfo.offset + itemInfo.size <= layoutInfo.viewportEndOffset
+        if (!fullyVisible) {
+            listState.animateScrollToItem(selectedIndex)
+        }
+    }
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        sources.forEach { source ->
-            val unsupportedPlaylist = playlistsMode && !LxPlaylistClient.supports(source)
+        items(platforms, key = { it.platformId }) { platform ->
+            val unsupported = when (searchType) {
+                OnlineSearchType.PLAYLISTS -> !platform.supportsPlaylists
+                OnlineSearchType.ARTISTS -> !platform.supportsArtists
+                OnlineSearchType.FAVORITES -> !platform.supportsFavorites
+                OnlineSearchType.SONGS -> false
+            }
             SaltZonePillChip(
-                text = if (unsupportedPlaylist) "${source.displayName} · 不支持歌单" else source.displayName,
-                selected = source == selectedSource,
-                onClick = { onSelectSource(source) },
+                text = if (unsupported) "${platform.displayName} · 不支持${searchType.displayName}" else platform.displayName,
+                selected = platform == selectedPlatform,
+                onClick = { onSelectPlatform(platform) },
             )
         }
     }
@@ -79,8 +97,7 @@ internal fun SearchTypeStatusBar(
     state: LxSearchViewState,
     onSelectType: (OnlineSearchType) -> Unit,
 ) {
-    val playlistSupported = LxPlaylistClient.supports(state.source)
-    val statusText = buildSearchStatusText(state, playlistSupported)
+    val statusText = buildSearchStatusText(state)
 
     Column(
         modifier = Modifier
@@ -102,7 +119,7 @@ internal fun SearchTypeStatusBar(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(sourceAccentColor(state.source)),
+                        .background(sourceAccentColor(state.platform)),
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -124,14 +141,16 @@ internal fun SearchTypeStatusBar(
                 ) {
                     OnlineSearchType.entries.forEach { type ->
                         val selected = state.type == type
-                        val muted = type == OnlineSearchType.PLAYLISTS && !playlistSupported && !selected
+                        // 平台不支持的类型已置灰，直接禁用点击，避免切到不可搜索的空页面。
+                        val supported = type.supportedBy(state.platform)
+                        val muted = !supported && !selected
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
                             shadowElevation = if (selected) 1.dp else 0.dp,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable { onSelectType(type) },
+                                .clickable(enabled = supported) { onSelectType(type) },
                         ) {
                             Text(
                                 text = type.displayName,
@@ -173,30 +192,57 @@ internal fun LocalSourceTag(
     }
 }
 
-private fun buildSearchStatusText(state: LxSearchViewState, playlistSupported: Boolean): String {
-    val sourceName = state.source.displayName
-    if (state.type == OnlineSearchType.PLAYLISTS && !playlistSupported) {
-        return "${sourceName}暂不支持歌单搜索"
+private fun OnlineSearchType.supportedBy(platform: SearchPlatform): Boolean = when (this) {
+    OnlineSearchType.SONGS -> true
+    OnlineSearchType.PLAYLISTS -> platform.supportsPlaylists
+    OnlineSearchType.ARTISTS -> platform.supportsArtists
+    OnlineSearchType.FAVORITES -> platform.supportsFavorites
+}
+
+private fun buildSearchStatusText(state: LxSearchViewState): String {
+    val sourceName = state.platform.displayName
+    if (!state.type.supportedBy(state.platform)) {
+        return "${sourceName}暂不支持${state.type.displayName}搜索"
     }
-    val localCount = if (state.type == OnlineSearchType.SONGS) state.localSongs.size else state.localPlaylists.size
-    val onlineCount = if (state.type == OnlineSearchType.SONGS) state.items.size else state.playlists.size
-    val unit = if (state.type == OnlineSearchType.SONGS) "首歌曲" else "个歌单"
+    val localCount = when (state.type) {
+        OnlineSearchType.SONGS -> state.localSongs.size
+        OnlineSearchType.PLAYLISTS -> state.localPlaylists.size
+        OnlineSearchType.ARTISTS -> state.localArtists.size
+        OnlineSearchType.FAVORITES -> 0
+    }
+    val onlineCount = when (state.type) {
+        OnlineSearchType.SONGS, OnlineSearchType.FAVORITES -> state.items.size
+        OnlineSearchType.PLAYLISTS -> state.playlists.size
+        OnlineSearchType.ARTISTS -> state.artists.size
+    }
+    val unit = when (state.type) {
+        OnlineSearchType.SONGS -> "首歌曲"
+        OnlineSearchType.PLAYLISTS -> "个歌单"
+        OnlineSearchType.ARTISTS -> "位歌手"
+        OnlineSearchType.FAVORITES -> "首收藏歌曲"
+    }
+    val shortUnit = when (state.type) {
+        OnlineSearchType.SONGS, OnlineSearchType.FAVORITES -> "首"
+        OnlineSearchType.PLAYLISTS -> "个"
+        OnlineSearchType.ARTISTS -> "位"
+    }
     return when {
         state.isLoading && onlineCount == 0 -> "$sourceName · 正在搜索…"
         state.error != null && onlineCount == 0 -> "$sourceName · 加载失败"
-        localCount > 0 && onlineCount > 0 -> "$sourceName · 本地 $localCount + 在线 $onlineCount ${if (state.type == OnlineSearchType.SONGS) "首" else "个"}"
+        localCount > 0 && onlineCount > 0 -> "$sourceName · 本地 $localCount + 在线 $onlineCount $shortUnit"
         onlineCount > 0 -> "$sourceName · $onlineCount $unit"
         localCount > 0 -> "$sourceName · 仅命中 $localCount 个本地结果"
         else -> "$sourceName · 暂无匹配"
     }
 }
 
-private fun sourceAccentColor(source: LxSearchSource): Color = when (source) {
-    LxSearchSource.KUGOU -> Color(0xFF2563EB)
-    LxSearchSource.NETEASE -> Color(0xFFDC2626)
-    LxSearchSource.QQ -> Color(0xFF16A34A)
-    LxSearchSource.KUWO -> Color(0xFFD97706)
-    LxSearchSource.QISHUI -> Color(0xFF0891B2)
+private fun sourceAccentColor(platform: SearchPlatform): Color = when {
+    platform.isMusicServer -> Color(0xFF7C3AED)
+    platform == SearchPlatform.KUGOU -> Color(0xFF2563EB)
+    platform == SearchPlatform.NETEASE -> Color(0xFFDC2626)
+    platform == SearchPlatform.QQ -> Color(0xFF16A34A)
+    platform == SearchPlatform.KUWO -> Color(0xFFD97706)
+    else -> Color(0xFF0891B2)
 }
 
 @Composable

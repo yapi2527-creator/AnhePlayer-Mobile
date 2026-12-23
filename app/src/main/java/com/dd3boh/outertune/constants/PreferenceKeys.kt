@@ -12,6 +12,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 val DynamicThemeKey = booleanPreferencesKey("dynamicTheme")
 val HighContrastKey = booleanPreferencesKey("highContrast")
 val PlayerBackgroundStyleKey = stringPreferencesKey("playerBackgroundStyle")
+val PlayerCustomBackgroundPathKey = stringPreferencesKey("playerCustomBackgroundPath")
+val PlayerCustomBackgroundOpacityKey = floatPreferencesKey("playerCustomBackgroundOpacity")
 val ImmersivePlayerKey = booleanPreferencesKey("immersivePlayer")
 val DarkModeKey = stringPreferencesKey("darkMode")
 val PureBlackKey = booleanPreferencesKey("pureBlack")
@@ -122,6 +124,10 @@ val LyricLineSpacingKey = intPreferencesKey("lyricLineSpacing")
 val LyricClickable = booleanPreferencesKey("lyricClickable")
 val LyricKaraokeEnable = booleanPreferencesKey("lyricKaraokeEnable")
 val LyricUpdateSpeed = stringPreferencesKey("lyricUpdateSpeed")
+val BluetoothLyricsEnabledKey = booleanPreferencesKey("bluetoothLyricsEnabled")
+val BluetoothLyricsModeKey = stringPreferencesKey("bluetoothLyricsMode")
+val BluetoothLyricsIncludeTranslationKey = booleanPreferencesKey("bluetoothLyricsIncludeTranslation")
+val BluetoothLyricsOnlyWhenBluetoothConnectedKey = booleanPreferencesKey("bluetoothLyricsOnlyWhenBluetoothConnected")
 
 
 /**
@@ -229,3 +235,8 @@ val WebDavUrlKey = stringPreferencesKey("webdavUrl")
 val WebDavUsernameKey = stringPreferencesKey("webdavUsername")
 val WebDavAutoSyncKey = booleanPreferencesKey("webdavAutoSync")
 val WebDavResumeModeKey = stringPreferencesKey("webdavResumeMode")
+// 开关只控制本机读取和写入哪些分区；缺省保持原歌单同步，音源脚本需用户主动开启。
+val WebDavSyncSongsKey = booleanPreferencesKey("webdavSyncSongs")
+val WebDavSyncRadioKey = booleanPreferencesKey("webdavSyncRadio")
+val WebDavSyncOnlinePlaylistsKey = booleanPreferencesKey("webdavSyncOnlinePlaylists")
+val WebDavSyncLxSourcesKey = booleanPreferencesKey("webdavSyncLxSources")

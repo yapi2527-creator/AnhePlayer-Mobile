@@ -26,13 +26,15 @@ android {
     namespace = "com.dd3boh.outertune"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
+    // 本机只装了 NDK 28.2，与 taglib/wma 保持一致
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.dd3boh.outertune"
         minSdk = 24
         targetSdk = 36
-        versionCode = 318
-        versionName = "2.1.18"
+        versionCode = 330
+        versionName = "2.1.30"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -286,7 +288,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.util)
-    implementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.tooling)
     implementation(libs.compose.animation)
     implementation(libs.compose.reorderable)
     implementation(libs.compose.icons.extended)

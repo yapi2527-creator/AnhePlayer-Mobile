@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -24,6 +25,7 @@ import com.dd3boh.outertune.extensions.move
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.MultiQueueObject
+import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
 import kotlinx.collections.immutable.toImmutableList
@@ -56,6 +58,15 @@ class QueueBoard(
     val masterQueues = mutableStateListOf<MultiQueueObject>()
     private val TAG = QueueBoard::class.simpleName.toString()
 
+    // QueueBoard 可能在 IO/offload 线程构造并修改，直接写全局 Compose 快照会让主线程组合读到
+    // 失效记录并抛出 IllegalStateException；所有快照状态写入统一串行放进可变快照事务。
+    private val snapshotWriteLock = Any()
+
+    private inline fun <T> mutateSnapshotState(block: () -> T): T =
+        synchronized(snapshotWriteLock) {
+            Snapshot.withMutableSnapshot(block = block)
+        }
+
     private var masterIndex: Int // current queue index
     var detachedHead = false
     var queueRevision: Long = 0L
@@ -69,7 +80,9 @@ class QueueBoard(
             maxQueues = 1
         }
         if (!queues.isEmpty()) {
-            masterQueues.addAll(queues.subList((queues.size - maxQueues).coerceAtLeast(0), queues.size))
+            mutateSnapshotState {
+                masterQueues.addAll(queues.subList((queues.size - maxQueues).coerceAtLeast(0), queues.size))
+            }
         }
         masterIndex = masterQueues.size - 1
     }
@@ -106,9 +119,11 @@ class QueueBoard(
             return
         }
 
-        val item = masterQueues[index]
-        masterQueues.remove(item)
-        masterQueues.add(item)
+        mutateSnapshotState {
+            val item = masterQueues[index]
+            masterQueues.remove(item)
+            masterQueues.add(item)
+        }
         masterIndex = masterQueues.size - 1
 
         regenerateIndexes()
@@ -258,7 +273,7 @@ class QueueBoard(
                 masterQueues.size,
                 continuationEndpoint
             )
-            masterQueues.add(newQueue)
+            mutateSnapshotState { masterQueues.add(newQueue) }
             queueRevision++
 
             if (saveToDb) saveQueueSongs(newQueue)
@@ -298,6 +313,56 @@ class QueueBoard(
             saveQueueSongs(expectedQueue)
         }
         return appended
+    }
+
+    /**
+     * 将单曲插播到当前非空队列并同步播放器定位到该条目（不重建整个队列或历史队列）。
+     * 若当前队列为空则返回 null，由调用方新建单曲队列。
+     */
+    internal fun playSingleInCurrentQueue(
+        item: MediaMetadata,
+        saveToDb: Boolean = true,
+    ): SingleQueueInsertResult? {
+        val current = getCurrentQueue()?.takeIf { it.queue.isNotEmpty() } ?: return null
+        val oldSize = current.getSize()
+        val oldPlayerIndex = player.player.currentMediaItemIndex
+        val timelineMatches = player.player.mediaItemCount == oldSize &&
+            oldPlayerIndex in 0 until oldSize &&
+            current.shuffled == player.player.shuffleModeEnabled
+
+        if (!timelineMatches) {
+            // 播放器尚未装载快照队列或随机模式已变化时，先对齐播放顺序再插播。
+            current.applyPlaybackOrder(player.player.shuffleModeEnabled, QueueStartOrder.RESTORE)
+        }
+        val currentDisplayIndex = if (timelineMatches) oldPlayerIndex else current.getQueuePosShuffled()
+        val result = current.insertOrSelectSingleSong(item, currentDisplayIndex)
+
+        if (timelineMatches) {
+            when {
+                result.inserted -> {
+                    player.player.addMediaItem(result.targetDisplayIndex, result.entry.toMediaItem())
+                    player.player.seekToDefaultPosition(result.targetDisplayIndex)
+                }
+                result.updatedExisting -> {
+                    player.player.replaceMediaItem(result.targetDisplayIndex, result.entry.toMediaItem())
+                    player.player.seekToDefaultPosition(result.targetDisplayIndex)
+                }
+                result.targetDisplayIndex != oldPlayerIndex || player.player.playbackState == Player.STATE_ENDED -> {
+                    player.player.seekToDefaultPosition(result.targetDisplayIndex)
+                }
+            }
+        } else {
+            loadQueue(current, shouldResume = false, QueueStartOrder.RESTORE)
+        }
+
+        if (saveToDb) {
+            if (result.inserted || result.updatedExisting || !timelineMatches) {
+                saveQueueSongs(current)
+            } else {
+                saveQueue(current)
+            }
+        }
+        return result
     }
 
     /**
@@ -390,14 +455,14 @@ class QueueBoard(
         }
 
         saveQueueSongs(item)
-        removalRevision++
+        mutateSnapshotState { removalRevision++ }
         return true
     }
 
     fun removeSongs(item: MultiQueueObject, indices: Set<Int>): Boolean {
         if (!item.removeSongsAtDisplayIndices(indices)) return false
         saveQueueSongs(item)
-        removalRevision++
+        mutateSnapshotState { removalRevision++ }
         return true
     }
 
@@ -412,7 +477,7 @@ class QueueBoard(
 
         val match = masterQueues.firstOrNull { it.title == item.title }
         if (match != null) {
-            masterQueues.remove(match)
+            mutateSnapshotState { masterQueues.remove(match) }
             queueRevision++
             if (masterQueues.isNotEmpty()) {
                 masterIndex -= 1
@@ -457,7 +522,7 @@ class QueueBoard(
             }
         }
 
-        masterQueues.move(fromIndex, toIndex)
+        mutateSnapshotState { masterQueues.move(fromIndex, toIndex) }
         regenerateIndexes()
         saveAllQueues(masterQueues)
     }
@@ -548,8 +613,10 @@ class QueueBoard(
         val found = masterQueues.any { it == queue }
         if (found) {
             val oldIndex = masterQueues.indexOf(queue)
-            val q = masterQueues.removeAt(oldIndex)
-            masterQueues.add(oldIndex, q.copy(title = newName))
+            mutateSnapshotState {
+                val q = masterQueues.removeAt(oldIndex)
+                masterQueues.add(oldIndex, q.copy(title = newName))
+            }
 
             if (QUEUE_DEBUG)
                 Log.d(TAG, "Renamed queue from \"${queue.title}\" to \"$newName\"")
@@ -654,8 +721,12 @@ class QueueBoard(
          * current playing == jump target, do seamlessly
          */
         // 同一首歌出现多次时，仅凭歌曲 ID 无法确认播放器正在播的是选中的条目。
-        val seamlessSupported = current === selected ||
-            (current?.id == selected.id && mediaItems.none { it !== selected && it.id == selected.id })
+        // 按歌曲 ID 复用原生条目时，不能继续使用旧版条目中缺失的服务器封面或过时的来源参数。
+        val refreshedServerMetadata = SourceCapabilities.isSubsonic(selected.source) &&
+            (current?.source != selected.source || current?.sourceId != selected.sourceId ||
+                (selected.thumbnailUrl != null && current?.thumbnailUrl != selected.thumbnailUrl))
+        val seamlessSupported = !refreshedServerMetadata && (current === selected ||
+            (current?.id == selected.id && mediaItems.none { it !== selected && it.id == selected.id }))
         if (seamlessSupported) {
             Log.d(TAG, "Trying seamless queue switch. Is first song?: ${queuePos == 0}")
             val playerIndex = player.player.currentMediaItemIndex

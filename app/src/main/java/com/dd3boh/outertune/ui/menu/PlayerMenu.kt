@@ -27,8 +27,6 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Route
-import androidx.compose.material.icons.rounded.LibraryAdd
-import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreTime
@@ -334,6 +332,13 @@ fun PlayerMenu(
     val isWideLandscape = configuration.screenWidthDp >= 600 &&
         configuration.screenWidthDp > configuration.screenHeightDp
 
+    // 音乐标签编辑仅适用于本地音乐，其他来源不在播放菜单展示。
+    val localTagEditorPath = if (mediaMetadata.isLocal) {
+        (librarySong?.song?.localPath ?: mediaMetadata.localPath)?.takeIf(String::isNotBlank)
+    } else {
+        null
+    }
+
     val actionEntries = buildList<@Composable (Modifier) -> Unit> {
         add { itemModifier ->
             PlayerMenuAction(
@@ -367,32 +372,6 @@ fun PlayerMenu(
                     },
                     onRemoveDownload = { downloadUtil.delete(mediaMetadata.id) },
                 )
-            }
-        }
-        if (librarySong?.song?.inLibrary != null && !librarySong!!.song.isLocal) {
-            add { itemModifier ->
-                PlayerMenuAction(
-                    icon = Icons.Rounded.LibraryAddCheck,
-                    title = R.string.remove_from_library,
-                    modifier = itemModifier,
-                    compact = isWideLandscape,
-                ) {
-                    database.query { toggleInLibrary(mediaMetadata.id, null) }
-                }
-            }
-        } else if (!mediaMetadata.isLocal) {
-            add { itemModifier ->
-                PlayerMenuAction(
-                    icon = Icons.Rounded.LibraryAdd,
-                    title = R.string.add_to_library,
-                    modifier = itemModifier,
-                    compact = isWideLandscape,
-                ) {
-                    database.transaction {
-                        insert(mediaMetadata)
-                        toggleInLibrary(mediaMetadata.id, LocalDateTime.now())
-                    }
-                }
             }
         }
         if (browseArtists.isNotEmpty()) {
@@ -440,15 +419,16 @@ fun PlayerMenu(
                 showLyrics = !showLyrics
             }
         }
-        add { itemModifier ->
-            PlayerMenuAction(
-                icon = Icons.Rounded.LibraryMusic,
-                title = R.string.music_tag_editor,
-                modifier = itemModifier,
-                compact = isWideLandscape,
-            ) {
-                val tagPath = librarySong?.song?.localPath ?: mediaMetadata.localPath
-                menuState.openTagEditor(mediaMetadata.copy(localPath = tagPath))
+        if (localTagEditorPath != null) {
+            add { itemModifier ->
+                PlayerMenuAction(
+                    icon = Icons.Rounded.LibraryMusic,
+                    title = R.string.music_tag_editor,
+                    modifier = itemModifier,
+                    compact = isWideLandscape,
+                ) {
+                    menuState.openTagEditor(mediaMetadata.copy(localPath = localTagEditorPath))
+                }
             }
         }
         add { itemModifier ->

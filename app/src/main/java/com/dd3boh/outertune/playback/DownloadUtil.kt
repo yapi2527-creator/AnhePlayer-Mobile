@@ -22,6 +22,10 @@ import com.dd3boh.outertune.playback.downloadManager.DownloadStorageException
 import com.dd3boh.outertune.playback.downloadManager.StagedDownload
 import com.dd3boh.outertune.playback.downloadManager.canReconcileDownloadScan
 import com.dd3boh.outertune.playback.downloadManager.withDownloadStorageAccess
+import com.dd3boh.outertune.playback.qmc.QmcCipherFactory
+import com.dd3boh.outertune.playback.qmc.QmcKeyException
+import com.dd3boh.outertune.playback.qmc.QmcMemoryKeyStore
+import com.dd3boh.outertune.playback.qmc.QmcStreamCipher
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.utils.dataStore
@@ -348,23 +352,53 @@ class DownloadUtil @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 database.transaction { insert(pending.song) }
                 val quality = pending.currentQuality
-                val audio = LxSourceRuntime.resolveAudio(
-                    pending.song,
-                    qualityOverride = quality,
-                    allowAnyQualityIfUnknown = !pending.qualitySelectionKnown,
-                )
+                val resolvedDownload = if (com.dd3boh.outertune.source.SourceCapabilities.isSubsonic(pending.song.source)) {
+                    val serverId = com.dd3boh.outertune.source.SourceCapabilities.subsonicServerId(pending.song.source)
+                        ?: error("音乐服务器配置不存在")
+                    val account = com.dd3boh.outertune.source.subsonic.SubsonicServerStore.get(context).getServer(serverId)
+                        ?: error("音乐服务器配置不存在")
+                    val songId = pending.song.sourceId?.takeIf(String::isNotBlank)
+                        ?: error("服务器歌曲编号缺失")
+                    val extension = pending.song.sourceData
+                        ?.trim()
+                        ?.removePrefix(".")
+                        ?.takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }
+                        ?.let { ".$it" }
+                        ?: ".mp3"
+                    ResolvedDownload(
+                        url = com.dd3boh.outertune.source.subsonic.SubsonicClient(account).downloadUrl(songId),
+                        extension = extension,
+                        quality = null,
+                    )
+                } else {
+                    val audio = LxSourceRuntime.resolveAudio(
+                        pending.song,
+                        qualityOverride = quality,
+                        allowAnyQualityIfUnknown = !pending.qualitySelectionKnown,
+                    )
+                    // 仅在进程内存中持有派生后的解密器，不将 ekey 写入任何状态或存储。
+                    val cipher = audio.ekey?.let { QmcCipherFactory.fromEkey(it) }
+                        ?: QmcMemoryKeyStore.default.findCipher(audio.url)
+                    ResolvedDownload(
+                        url = audio.url,
+                        extension = downloadFileExtension(audio.quality),
+                        quality = audio.quality,
+                        qmcCipher = cipher,
+                    )
+                }
                 // 记录实际解析到的音质，成功后与请求音质对比，降档时提示用户
                 synchronized(downloadStateLock) {
                     // 用户可在脚本解析期间取消；旧解析不能重新启动已取消或替换的下载。
                     if (pendingDownloadRequests[mediaId] === pending && pending.matchesRequest(requestId)) {
                         ensureActive()
-                        pending.actualQuality = audio.quality
+                        pending.actualQuality = resolvedDownload.quality
                         downloadMgr.enqueue(
                             mediaId = mediaId,
-                            url = audio.url,
+                            url = resolvedDownload.url,
                             displayName = pending.song.title,
-                            fileExtension = downloadFileExtension(audio.quality),
+                            fileExtension = resolvedDownload.extension,
                             requestId = requestId,
+                            qmcCipher = resolvedDownload.qmcCipher,
                         )
                     }
                 }
@@ -570,11 +604,19 @@ class DownloadUtil @Inject constructor(
         return when (error) {
             is SocketTimeoutException -> false
             is DownloadHttpException -> error.responseCode == HTTP_NOT_FOUND
+            is QmcKeyException -> true
             is IllegalStateException, is IllegalArgumentException -> true
             is IOException -> false
             else -> false
         }
     }
+
+    private data class ResolvedDownload(
+        val url: String,
+        val extension: String,
+        val quality: String?,
+        val qmcCipher: QmcStreamCipher? = null,
+    )
 
     init {
         CoroutineScope(dlCoroutine).launch {
