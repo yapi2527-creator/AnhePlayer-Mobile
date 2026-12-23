@@ -9,7 +9,7 @@ android {
     namespace = "com.kyant.taglib"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
-    ndkVersion = "29.0.13113456"
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         minSdk = 23
@@ -29,7 +29,7 @@ android {
     externalNativeBuild {
         cmake {
             path("src/main/cpp/CMakeLists.txt")
-            version = "3.31.6"
+            version = "3.22.1"
         }
     }
     compileOptions {

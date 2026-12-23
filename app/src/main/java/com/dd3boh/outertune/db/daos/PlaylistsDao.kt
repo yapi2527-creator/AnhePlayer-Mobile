@@ -145,15 +145,18 @@ interface PlaylistsDao {
     @Update
     fun update(map: PlaylistSongMap)
 
+    @Query("UPDATE playlist_song_map SET position = position + :offset WHERE playlistId = :playlistId")
+    fun shiftPlaylistPositions(playlistId: String, offset: Int)
+
     @Transaction
     fun addSongToPlaylist(playlist: Playlist, songIds: List<String>) {
-        var position = playlist.songCount
-        songIds.forEach { id ->
+        shiftPlaylistPositions(playlist.id, songIds.size)
+        songIds.forEachIndexed { index, id ->
             insert(
                 PlaylistSongMap(
                     songId = id,
                     playlistId = playlist.id,
-                    position = position++
+                    position = index
                 )
             )
         }

@@ -18,6 +18,7 @@ group = 'androidx.media3'
 
 android {
     compileSdkVersion project.ext.compileSdkVersion
+    buildToolsVersion '36.0.0'
 
     defaultConfig {
         minSdkVersion project.ext.minSdkVersion

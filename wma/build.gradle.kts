@@ -9,7 +9,7 @@ android {
     namespace = "com.dd3boh.wma"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
-    ndkVersion = "29.0.13113456"
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         minSdk = 24
@@ -30,7 +30,7 @@ android {
         cmake {
             // 薄 JNI：只编译胶水代码，静态链接 native/wma 的产物。
             path("src/main/cpp/CMakeLists.txt")
-            version = "3.31.6"
+            version = "3.22.1"
         }
     }
 

@@ -25,6 +25,7 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace = "com.dd3boh.outertune"
     compileSdk = 36
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.dd3boh.outertune"
