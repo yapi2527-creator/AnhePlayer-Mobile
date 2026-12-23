@@ -16,7 +16,7 @@ android {
         consumerProguardFiles("consumer-rules.pro")
         // 发布包只包含两个 ARM ABI；共用 WMA 静态库也按这两个目标构建。
         ndk {
-            abiFilters += arrayOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += arrayOf("arm64-v8a")
         }
 
         externalNativeBuild {

@@ -68,7 +68,6 @@ jobs:
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.13113456
         run: |
           bash native/wma/build.sh android-arm64-v8a
-          bash native/wma/build.sh android-armeabi-v7a
 
       - name: Compile main and run jvm tests
         if: env.BUILD_DEBUG_APK == 'false'

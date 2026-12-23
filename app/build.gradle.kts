@@ -131,8 +131,8 @@ android {
             isEnable = true
             reset()
 
-            // 正式发布同时输出 64 位与 32 位，不打 universal。
-            include("arm64-v8a", "armeabi-v7a")
+            // 只发 64 位，不打 32 位或 universal。
+            include("arm64-v8a")
             isUniversalApk = false
         }
     }

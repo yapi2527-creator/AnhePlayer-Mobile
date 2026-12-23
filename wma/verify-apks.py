@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验两个 ARM APK 的 WMA 库、许可及正式包的原生符号剥离。"""
+"""校验 arm64 APK 的 WMA 库、许可及正式包的原生符号剥离。"""
 
 import argparse
 from pathlib import Path
@@ -51,7 +51,7 @@ parser.add_argument("directory", type=Path)
 parser.add_argument("--require-stripped", action="store_true", help="正式包必须剥离全部原生库的调试符号")
 arguments = parser.parse_args()
 directory = arguments.directory
-targets = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40)}
+targets = {"arm64-v8a": (2, 183)}
 expected_licenses = {
     "anhe-wma-NOTICE.md": "NOTICE.md",
     "anhe-wma-LGPL-3.0.txt": "LICENSE.LGPL-3.0",
@@ -94,4 +94,4 @@ for package in sorted(directory.glob("*.apk")):
             print(f"{package.name}: 全部原生库符号剥离通过校验")
 
 if seen != targets.keys():
-    raise SystemExit("未找到两个完整的 core ARM APK")
+    raise SystemExit("未找到完整的 arm64 core APK")
