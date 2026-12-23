@@ -1047,15 +1047,17 @@ class WebDavSyncManager @Inject constructor(
                             }
                         val existingIds = existingPlaylistSongs[targetPlaylistId].orEmpty()
                             .mapTo(HashSet()) { it.song.id }
-                        var pos = database.nextPlaylistPosition(targetPlaylistId)
-                        for (metadata in incomingSongs) {
-                            upsertOnlineSong(metadata, markLiked = false)
-                            if (existingIds.add(metadata.id)) {
+                        incomingSongs.forEach { upsertOnlineSong(it, markLiked = false) }
+                        val missing = incomingSongs.filter { existingIds.add(it.id) }
+                        if (missing.isNotEmpty()) {
+                            // 追加恢复：缺少的歌按备份顺序插到歌单顶部，原歌曲整体后移保持相对顺序。
+                            database.shiftPlaylistPositions(targetPlaylistId, missing.size)
+                            missing.forEachIndexed { index, metadata ->
                                 database.insert(
                                     PlaylistSongMap(
                                         songId = metadata.id,
                                         playlistId = targetPlaylistId,
-                                        position = pos++,
+                                        position = index,
                                     ),
                                 )
                             }
