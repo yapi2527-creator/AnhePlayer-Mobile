@@ -34,10 +34,28 @@ data class BackupSheet(
     val musicList: List<JsonObject>,
 )
 
+data class BackupSheetDeletion(
+    val id: String,
+    val title: String? = null,
+    val deletedAt: Long,
+)
+
+data class BackupSongDeletion(
+    val sheetId: String,
+    val item: JsonObject,
+    val deletedAt: Long,
+)
+
+data class BackupDeletions(
+    val sheets: List<BackupSheetDeletion> = emptyList(),
+    val songs: List<BackupSongDeletion> = emptyList(),
+)
+
 data class BackupData(
     val version: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
     val musicSheets: List<BackupSheet>,
+    val deletions: BackupDeletions = BackupDeletions(),
 )
 
 internal object PlaylistBackupMapper {
@@ -71,7 +89,8 @@ internal object PlaylistBackupMapper {
             BackupSheet(id = id, title = title, musicList = list)
         }
         val createdAt = (root["createdAt"] as? JsonPrimitive)?.longOrNull ?: System.currentTimeMillis()
-        return BackupData(version = 1, createdAt = createdAt, musicSheets = sheets)
+        val deletions = PlaylistSyncMerger.parseDeletions(root["deletions"] as? JsonObject)
+        return BackupData(version = 1, createdAt = createdAt, musicSheets = sheets, deletions = deletions)
     }
 
     fun encodeBackupJson(data: BackupData): String {
@@ -92,6 +111,41 @@ internal object PlaylistBackupMapper {
                     }
                 },
             )
+            if (data.deletions.sheets.isNotEmpty() || data.deletions.songs.isNotEmpty()) {
+                put(
+                    "deletions",
+                    buildJsonObject {
+                        put(
+                            "sheets",
+                            buildJsonArray {
+                                data.deletions.sheets.forEach { entry ->
+                                    add(
+                                        buildJsonObject {
+                                            put("id", entry.id)
+                                            entry.title?.let { put("title", it) }
+                                            put("deletedAt", entry.deletedAt)
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                        put(
+                            "songs",
+                            buildJsonArray {
+                                data.deletions.songs.forEach { entry ->
+                                    add(
+                                        buildJsonObject {
+                                            put("sheetId", entry.sheetId)
+                                            put("item", entry.item)
+                                            put("deletedAt", entry.deletedAt)
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    },
+                )
+            }
         }
         return json.encodeToString(obj)
     }
@@ -193,6 +247,29 @@ internal object PlaylistBackupMapper {
                             "keys",
                             buildJsonArray {
                                 keys.forEach { add(JsonPrimitive(it)) }
+                            },
+                        )
+                    },
+                )
+            }
+        }
+        return hashText(json.encodeToString(canonical))
+    }
+
+    /** 计算包含异构条目在内的完整歌单存储哈希（用于判断远端备份内容是否变化） */
+    fun computeStorageSheetsHash(sheets: List<BackupSheet>): String {
+        val canonical = buildJsonArray {
+            sheets.forEach { sheet ->
+                add(
+                    buildJsonObject {
+                        put("id", sheet.id)
+                        put("title", sheet.title)
+                        put(
+                            "keys",
+                            buildJsonArray {
+                                sheet.musicList.forEach { item ->
+                                    add(JsonPrimitive(canonicalItemKey(sheet.id, item)))
+                                }
                             },
                         )
                     },

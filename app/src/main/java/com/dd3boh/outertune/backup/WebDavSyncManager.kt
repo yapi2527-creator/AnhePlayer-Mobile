@@ -202,8 +202,12 @@ class WebDavSyncManager @Inject constructor(
                     lastSyncHash = uploadedHash,
                     lastSyncAt = now,
                     lastDirection = SyncDirection.PUSH,
-                    // 单向上传没有把远端并集应用到本机，不能据此推进删除判断所用的基线。
+                    // 单向上传没有把远端并集应用到本机，不能据此推进删除判断所用的扩展分区基线。
                     sectionBases = prevMeta?.sectionBases.orEmpty(),
+                    sheetBases = PlaylistSyncMerger.buildSheetBases(
+                        buildLocalBackupData().musicSheets,
+                        PlaylistSyncMerger.mobileCodec(),
+                    ),
                 ),
             )
             _status.value = WebDavSyncStatus(
@@ -267,6 +271,14 @@ class WebDavSyncManager @Inject constructor(
                     lastSyncAt = now,
                     lastDirection = direction,
                     sectionBases = companion.bases,
+                    sheetBases = if (songsEnabled) {
+                        PlaylistSyncMerger.buildSheetBases(
+                            buildLocalBackupData().musicSheets,
+                            PlaylistSyncMerger.mobileCodec(),
+                        )
+                    } else {
+                        prevMeta?.sheetBases
+                    },
                 ),
             )
             _status.value = WebDavSyncStatus(
@@ -287,6 +299,80 @@ class WebDavSyncManager @Inject constructor(
             if (err is CancellationException) throw err
             AppLogManager.w(TAG, "WebDAV 恢复失败: ${err.message}")
         }
+    }
+
+    private fun isRadioSheet(sheet: BackupSheet): Boolean =
+        sheet.id == PlaylistBackupMapper.RADIO_FAVORITE_SHEET_ID
+
+    /**
+     * 把合并结果还原成远端完整备份：保留远端异构条目（桌面本地音乐等）与隐藏电台收藏歌单，
+     * 避免 Android 同步时误删它无法入库的条目。
+     */
+    private fun combineMergedSheetsWithForeign(
+        mergedSupported: List<BackupSheet>,
+        localAllSheets: List<BackupSheet>,
+        remoteAllSheets: List<BackupSheet>,
+        mergedDeletions: BackupDeletions,
+    ): List<BackupSheet> {
+        val radioSheet = localAllSheets.firstOrNull(::isRadioSheet)
+            ?: remoteAllSheets.firstOrNull(::isRadioSheet)
+        val remoteSheets = remoteAllSheets.filter { !isRadioSheet(it) }
+        val usedRemoteIndexes = mutableSetOf<Int>()
+        val result = mutableListOf<BackupSheet>()
+
+        for (sheet in mergedSupported) {
+            var remoteIdx = remoteSheets.indexOfFirst { it.id == sheet.id }
+            if (remoteIdx < 0 && sheet.id != PlaylistBackupMapper.DEFAULT_FAVORITE_SHEET_ID) {
+                remoteIdx = remoteSheets.indices.firstOrNull { idx ->
+                    idx !in usedRemoteIndexes &&
+                        remoteSheets[idx].id != PlaylistBackupMapper.DEFAULT_FAVORITE_SHEET_ID &&
+                        remoteSheets[idx].title == sheet.title
+                } ?: -1
+            }
+            val combined = ArrayList<kotlinx.serialization.json.JsonObject>(sheet.musicList.size)
+            val seen = HashSet<String>()
+            sheet.musicList.forEach { item ->
+                if (seen.add(PlaylistBackupMapper.canonicalItemKey(sheet.id, item))) {
+                    combined.add(item)
+                }
+            }
+            if (remoteIdx >= 0) {
+                usedRemoteIndexes.add(remoteIdx)
+                val remoteSheet = remoteSheets[remoteIdx]
+                remoteSheet.musicList
+                    .filter { !PlaylistBackupMapper.isAndroidSupportedItem(remoteSheet.id, it) }
+                    .forEach { foreign ->
+                        if (seen.add(PlaylistBackupMapper.canonicalItemKey(sheet.id, foreign))) {
+                            combined.add(foreign)
+                        }
+                    }
+            }
+            result.add(BackupSheet(sheet.id, sheet.title, combined))
+        }
+
+        val tombstonedSheets = mergedDeletions.sheets.mapTo(HashSet()) { it.id }
+        val excludedSyncSheets = setOf("__liked__", "__downloaded__")
+        for ((idx, remoteSheet) in remoteSheets.withIndex()) {
+            if (idx in usedRemoteIndexes) continue
+            if (remoteSheet.id in tombstonedSheets) continue
+            val hasSupported = remoteSheet.musicList.any {
+                PlaylistBackupMapper.isAndroidSupportedItem(remoteSheet.id, it)
+            }
+            val mergeVisible = remoteSheet.id !in excludedSyncSheets &&
+                (remoteSheet.musicList.isEmpty() || hasSupported)
+            if (!mergeVisible) {
+                result.add(remoteSheet.copy(musicList = remoteSheet.musicList.toList()))
+            }
+        }
+
+        if (radioSheet != null) {
+            val favoriteIndex = result.indexOfFirst {
+                it.id == PlaylistBackupMapper.DEFAULT_FAVORITE_SHEET_ID
+            }
+            val insertAt = if (favoriteIndex >= 0) favoriteIndex + 1 else 0
+            result.add(insertAt, BackupSheet(radioSheet.id, radioSheet.title, radioSheet.musicList.toList()))
+        }
+        return result
     }
 
     suspend fun syncNow(): Result<SyncSummary> = syncMutex.withLock {
@@ -310,14 +396,14 @@ class WebDavSyncManager @Inject constructor(
             var sheetDirection = SyncDirection.NOOP
             var sheetsCount = 0
             var songsCount = 0
+            var sheetConflicts = 0
             var finalHash = baseHash
+            var sheetBaselines = sameServer?.sheetBases
             if (songsEnabled) {
                 val localData = buildLocalBackupData()
                 val localSyncHash = PlaylistBackupMapper.computeSyncSheetsHash(localData.musicSheets)
                 val raw = WebDavClient.getFile(creds.url, creds.username, creds.password)
-
-                val finalSheets: List<BackupSheet>
-                val direction: SyncDirection
+                val codec = PlaylistSyncMerger.mobileCodec()
 
                 if (raw == null) {
                     WebDavClient.putFile(
@@ -326,12 +412,71 @@ class WebDavSyncManager @Inject constructor(
                         creds.password,
                         PlaylistBackupMapper.encodeBackupJson(localData),
                     )
-                    finalSheets = localData.musicSheets
+                    sheetBaselines = PlaylistSyncMerger.buildSheetBases(localData.musicSheets, codec)
+                    sheetsCount = localData.musicSheets.size
+                    songsCount = localData.musicSheets.sumOf { it.musicList.size }
                     finalHash = localSyncHash
-                    direction = SyncDirection.PUSH
-                } else {
+                    sheetDirection = SyncDirection.PUSH
+                } else if (sameServer?.sheetBases != null) {
                     val remoteData = PlaylistBackupMapper.parseBackupJson(raw)
+                    val remoteDeletions = remoteData.deletions
+                    val localProjected = localData.musicSheets.filter { !isRadioSheet(it) }
+                    val remoteProjected = remoteData.musicSheets.filter { !isRadioSheet(it) }
+                    val merged = PlaylistSyncMerger.mergeSheetSync(
+                        localSheets = localProjected,
+                        remoteSheets = remoteProjected,
+                        base = sameServer.sheetBases,
+                        remoteDeletions = remoteDeletions,
+                        codec = codec,
+                        now = System.currentTimeMillis(),
+                    )
+                    val mergedFull = combineMergedSheetsWithForeign(
+                        merged.sheets,
+                        localData.musicSheets,
+                        remoteData.musicSheets,
+                        merged.deletions,
+                    )
+                    val mergedSyncHash = PlaylistBackupMapper.computeSyncSheetsHash(mergedFull)
+                    val remoteStorageHash = PlaylistBackupMapper.computeStorageSheetsHash(remoteData.musicSheets)
+                    val mergedStorageHash = PlaylistBackupMapper.computeStorageSheetsHash(mergedFull)
+                    val localChanged = mergedSyncHash != localSyncHash
+                    val remoteChanged = mergedStorageHash != remoteStorageHash ||
+                        !PlaylistSyncMerger.deletionsEqual(merged.deletions, remoteDeletions)
+                    if (localChanged) {
+                        applyBackupSheets(mergedFull, RestoreMode.OVERWRITE)
+                    }
+                    if (remoteChanged) {
+                        WebDavClient.putFile(
+                            creds.url,
+                            creds.username,
+                            creds.password,
+                            PlaylistBackupMapper.encodeBackupJson(
+                                BackupData(
+                                    createdAt = System.currentTimeMillis(),
+                                    musicSheets = mergedFull,
+                                    deletions = merged.deletions,
+                                ),
+                            ),
+                        )
+                    }
+                    sheetDirection = when {
+                        localChanged && remoteChanged -> SyncDirection.MERGE
+                        localChanged -> SyncDirection.PULL
+                        remoteChanged -> SyncDirection.PUSH
+                        else -> SyncDirection.NOOP
+                    }
+                    sheetConflicts = merged.conflicts
+                    sheetBaselines = merged.baselines
+                    sheetsCount = mergedFull.size
+                    songsCount = mergedFull.sumOf { it.musicList.size }
+                    finalHash = mergedSyncHash
+                } else {
+                    // 老版本同步记录（没有歌单级基线）：沿用整库逻辑跑一次，成功后写入新基线
+                    val remoteData = PlaylistBackupMapper.parseBackupJson(raw)
+                    val remoteDeletions = remoteData.deletions
                     val remoteSyncHash = PlaylistBackupMapper.computeSyncSheetsHash(remoteData.musicSheets)
+                    val finalSheets: List<BackupSheet>
+                    val direction: SyncDirection
 
                     when {
                         localSyncHash == remoteSyncHash -> {
@@ -358,7 +503,11 @@ class WebDavSyncManager @Inject constructor(
                                 creds.username,
                                 creds.password,
                                 PlaylistBackupMapper.encodeBackupJson(
-                                    BackupData(createdAt = System.currentTimeMillis(), musicSheets = pushSheets),
+                                    BackupData(
+                                        createdAt = System.currentTimeMillis(),
+                                        musicSheets = pushSheets,
+                                        deletions = remoteDeletions,
+                                    ),
                                 ),
                             )
                             finalSheets = pushSheets
@@ -391,7 +540,11 @@ class WebDavSyncManager @Inject constructor(
                                     creds.username,
                                     creds.password,
                                     PlaylistBackupMapper.encodeBackupJson(
-                                        BackupData(createdAt = System.currentTimeMillis(), musicSheets = mergedSheets),
+                                        BackupData(
+                                            createdAt = System.currentTimeMillis(),
+                                            musicSheets = mergedSheets,
+                                            deletions = remoteDeletions,
+                                        ),
                                     ),
                                 )
                             }
@@ -405,10 +558,11 @@ class WebDavSyncManager @Inject constructor(
                             direction = SyncDirection.MERGE
                         }
                     }
+                    sheetDirection = direction
+                    sheetBaselines = PlaylistSyncMerger.buildSheetBases(finalSheets, codec)
+                    sheetsCount = finalSheets.size
+                    songsCount = finalSheets.sumOf { it.musicList.size }
                 }
-                sheetDirection = direction
-                sheetsCount = finalSheets.size
-                songsCount = finalSheets.sumOf { it.musicList.size }
             }
 
             val companion = syncCompanion(creds, prefs, companionSections, sameServer?.sectionBases.orEmpty(), serverKey)
@@ -421,6 +575,7 @@ class WebDavSyncManager @Inject constructor(
                     lastSyncAt = now,
                     lastDirection = direction,
                     sectionBases = companion.bases,
+                    sheetBases = sheetBaselines,
                 ),
             )
             _status.value = WebDavSyncStatus(
@@ -435,7 +590,7 @@ class WebDavSyncManager @Inject constructor(
                 radioCount = companion.radioCount,
                 onlinePlaylistsCount = companion.onlinePlaylistsCount,
                 lxSourcesCount = companion.lxSourcesCount,
-                conflictsCount = companion.conflicts,
+                conflictsCount = companion.conflicts + sheetConflicts,
             )
         }
 

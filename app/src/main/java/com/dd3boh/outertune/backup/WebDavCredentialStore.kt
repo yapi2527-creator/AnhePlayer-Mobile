@@ -23,6 +23,14 @@ enum class SyncDirection {
 }
 
 @Serializable
+data class SheetBase(
+    val title: String = "",
+    val order: List<String> = emptyList(),
+    val fingerprints: Map<String, String> = emptyMap(),
+    val titles: Map<String, String> = emptyMap(),
+)
+
+@Serializable
 data class WebDavSyncMeta(
     val serverKey: String = "",
     val lastSyncHash: String? = null,
@@ -30,6 +38,8 @@ data class WebDavSyncMeta(
     val lastDirection: SyncDirection? = null,
     // 扩展同步文件各分区上次成功同步的 条目标识 -> 内容指纹，不保存脚本正文。
     val sectionBases: Map<String, Map<String, String>> = emptyMap(),
+    // 上次同步后的歌单级基线；老版本同步记录没有该字段（null）。
+    val sheetBases: Map<String, SheetBase>? = null,
 )
 
 internal class WebDavCredentialStore(context: Context) {
